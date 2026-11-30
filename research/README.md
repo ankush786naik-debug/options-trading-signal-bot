@@ -106,3 +106,18 @@ CSV files are stored in the artifact under `data/backtest/underlying/`, matching
 
 Official API documentation: [Upstox Historical Candle V3](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/)
 
+
+
+## Free NSE BANKNIFTY daily options backtest (research only)
+
+This separate workflow downloads official NSE F&O UDiFF daily bhavcopies and filters BANKNIFTY index options (CE/PE). It does not require Upstox Plus or an API token. The current two-year window is entirely within the UDiFF format period (from 8 July 2024 onward).
+
+Run locally:
+
+```bash
+python -m pip install pandas numpy requests
+python research/download_nse_banknifty_daily_options.py --lookback-days 730
+python research/backtest_banknifty_daily_options.py
+```
+
+Outputs are daily option OHLC-based research results, not intraday results. The strategy uses the bhavcopy underlying reference close and 20/50-session trend, enters on the next session's option open, and tests premium stop/target. If both stop and target are touched in a daily candle, stop is assumed first. This is a conservative approximation, not tick-level execution. NSE archive access can intermittently fail or omit non-trading days; inspect the downloaded date range and coverage before interpreting performance.
