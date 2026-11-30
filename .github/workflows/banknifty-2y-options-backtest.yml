@@ -22,12 +22,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify historical contract manifest exists
+      - name: Validate historical BANKNIFTY contract manifest
         run: |
-          if [ ! -f data/backtest/options/option_contracts.csv ]; then
-            echo "::error::Missing data/backtest/options/option_contracts.csv. Add a verified historical BANKNIFTY CE/PE contract manifest first."
-            exit 1
-          fi
+          python - <<'PY'
+          import pandas as pd
+          from pathlib import Path
+
+          path = Path("data/backtest/options/option_contracts.csv")
+          if not path.exists():
+              raise SystemExit("Missing data/backtest/options/option_contracts.csv.")
+          d = pd.read_csv(path)
+          required = {"underlying_symbol", "instrument_key", "option_type", "strike", "expiry", "lot_size"}
+          missing = required - set(d.columns)
+          if missing:
+              raise SystemExit(f"Manifest missing columns: {sorted(missing)}")
+          d = d[d["underlying_symbol"].astype(str).str.upper().eq("BANKNIFTY")].copy()
+          if d.empty:
+              raise SystemExit("Manifest is a template only. Add verified historical BANKNIFTY CE and PE contract rows; do not use placeholder keys.")
+          d["option_type"] = d["option_type"].astype(str).str.upper().str.strip()
+          if not {"CE", "PE"}.issubset(set(d["option_type"])):
+              raise SystemExit("Manifest must include both BANKNIFTY CE and PE contracts.")
+          if d["instrument_key"].astype(str).str.contains("VERIFIED_INSTRUMENT_KEY|PLACEHOLDER", case=False, regex=True).any():
+              raise SystemExit("Placeholder instrument keys detected. Use real historical Upstox instrument keys.")
+          if d[["instrument_key", "strike", "expiry", "lot_size"]].isna().any().any():
+              raise SystemExit("Manifest contains blank required contract fields.")
+          print(f"Validated {len(d)} BANKNIFTY contract rows.")
+          PY
 
       - name: Set up Python
         uses: actions/setup-python@v5
