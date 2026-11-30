@@ -1,0 +1,71 @@
+name: Research - BANKNIFTY Daily Options Backtest (NSE Free Data)
+
+on:
+  workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "Calendar days of NSE daily option history"
+        required: true
+        type: choice
+        options:
+          - "730"
+          - "365"
+        default: "730"
+
+permissions:
+  contents: read
+
+jobs:
+  download-and-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip pandas numpy requests
+
+      - name: Download official NSE BANKNIFTY option bhavcopies
+        run: |
+          python research/download_nse_banknifty_daily_options.py \
+            --lookback-days "${{ inputs.lookback_days }}"
+
+      - name: Validate downloaded dataset
+        run: |
+          python - <<'PY'
+          import pandas as pd
+          p = "data/backtest/daily_options/BANKNIFTY_options_daily.csv"
+          d = pd.read_csv(p)
+          if d.empty:
+              raise SystemExit("NSE download is empty.")
+          if not {"CE", "PE"}.issubset(set(d["option_type"].astype(str).str.upper())):
+              raise SystemExit("Dataset must contain both CE and PE contracts.")
+          dates = pd.to_datetime(d["date"], errors="coerce")
+          print("Rows:", len(d))
+          print("Trading dates:", dates.nunique())
+          print("Date range:", dates.min(), "to", dates.max())
+          print("CE rows:", int((d["option_type"].str.upper() == "CE").sum()))
+          print("PE rows:", int((d["option_type"].str.upper() == "PE").sum()))
+          if dates.nunique() < 100:
+              raise SystemExit("Too few trading dates; refusing to produce a misleading backtest.")
+          PY
+
+      - name: Run daily option-premium backtest
+        run: python research/backtest_banknifty_daily_options.py
+
+      - name: Upload source data and research results
+        uses: actions/upload-artifact@v4
+        with:
+          name: banknifty-daily-options-backtest-${{ github.run_id }}
+          path: |
+            data/backtest/daily_options/BANKNIFTY_options_daily.csv
+            research/backtest_results/daily/BANKNIFTY_daily_options_summary.csv
+            research/backtest_results/daily/BANKNIFTY_daily_options_trades.csv
+          if-no-files-found: error
+          retention-days: 30
