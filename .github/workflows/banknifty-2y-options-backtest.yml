@@ -1,0 +1,98 @@
+name: Research - BANKNIFTY 2Y Options Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "Calendar days of historical data"
+        required: true
+        type: choice
+        options:
+          - "730"
+        default: "730"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify historical contract manifest exists
+        run: |
+          if [ ! -f data/backtest/options/option_contracts.csv ]; then
+            echo "::error::Missing data/backtest/options/option_contracts.csv. Add a verified historical BANKNIFTY CE/PE contract manifest first."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install research dependencies
+        run: python -m pip install --upgrade pip requests pandas numpy
+
+      - name: Calculate IST date range
+        env:
+          LOOKBACK_DAYS: ${{ inputs.lookback_days }}
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          import os
+          end = datetime.now(ZoneInfo("Asia/Kolkata")).date() - timedelta(days=1)
+          start = end - timedelta(days=int(os.environ["LOOKBACK_DAYS"]) - 1)
+          print(f"FROM_DATE={start.isoformat()}")
+          print(f"TO_DATE={end.isoformat()}")
+          PY
+
+      - name: Download two years of underlying candles
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          RESEARCH_LOOKBACK_DAYS: ${{ inputs.lookback_days }}
+        run: python research/data_download.py
+
+      - name: Download historical option premiums
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: |
+          python research/download_options_history.py \
+            --contracts data/backtest/options/option_contracts.csv \
+            --from-date "$FROM_DATE" \
+            --to-date "$TO_DATE"
+
+      - name: Validate downloaded BANKNIFTY option coverage
+        run: |
+          python - <<'PY'
+          import pandas as pd
+          p = "data/backtest/options/options_5m.csv"
+          d = pd.read_csv(p)
+          d = d[d["underlying_symbol"].astype(str).str.upper() == "BANKNIFTY"]
+          if d.empty:
+              raise SystemExit("No BANKNIFTY option candles were downloaded; no backtest can be reported.")
+          print("BANKNIFTY option candles:", len(d))
+          print("Contracts:", d["instrument_key"].nunique())
+          print("Date range:", d["timestamp"].min(), "to", d["timestamp"].max())
+          print("CE candles:", int((d["option_type"].str.upper() == "CE").sum()))
+          print("PE candles:", int((d["option_type"].str.upper() == "PE").sum()))
+          PY
+
+      - name: Run actual option-premium backtest
+        run: python research/backtest_actual_options.py --data-dir data/backtest
+
+      - name: Upload research data and results
+        uses: actions/upload-artifact@v4
+        with:
+          name: banknifty-2y-options-backtest-${{ github.run_id }}
+          path: |
+            data/backtest/underlying/BANKNIFTY_5m.csv
+            data/backtest/options/options_5m.csv
+            research/backtest_results/options_summary.csv
+            research/backtest_results/options_trades.csv
+          if-no-files-found: error
+          retention-days: 30
