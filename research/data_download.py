@@ -109,8 +109,8 @@ def main() -> None:
             "Missing UPSTOX_ANALYTICS_TOKEN. Set it as an environment secret; "
             "do not hard-code or commit the token."
         )
-    if LOOKBACK_DAYS < 30 or LOOKBACK_DAYS > 365:
-        raise SystemExit("RESEARCH_LOOKBACK_DAYS must be between 30 and 365.")
+    if LOOKBACK_DAYS < 30 or LOOKBACK_DAYS > 730:
+        raise SystemExit("RESEARCH_LOOKBACK_DAYS must be between 30 and 730.")
 
     # Use yesterday as end date to avoid an incomplete current trading day.
     end = datetime.now(IST).date() - timedelta(days=1)
